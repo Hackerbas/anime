@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import './App.css'
+import TierList from './TierList.jsx'
 import {
   DndContext, closestCenter, KeyboardSensor, PointerSensor,
   useSensor, useSensors, DragOverlay
@@ -41,11 +42,15 @@ async function searchJikan(query, page = 1) {
 }
 
 // ─── AnimeCard (sortable) ────────────────────────────────────────────────────
-function AnimeCard({ anime, onRemove, onStatusChange, priority, isDragOverlay }) {
+function AnimeCard({ anime, onRemove, onStatusChange, onBookmark, priority, isDragOverlay }) {
   const {
     attributes, listeners, setNodeRef,
     transform, transition, isDragging,
   } = useSortable({ id: anime.uid })
+
+  const [showBookmark, setShowBookmark] = useState(false)
+  const [epInput, setEpInput]   = useState(anime.bookmarkEp  ?? '')
+  const [minInput, setMinInput] = useState(anime.bookmarkMin ?? '')
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -54,6 +59,21 @@ function AnimeCard({ anime, onRemove, onStatusChange, priority, isDragOverlay })
   }
 
   const sm = STATUS_META[anime.status] || STATUS_META['Plan to Watch']
+  const hasBookmark = anime.bookmarkEp || anime.bookmarkMin
+
+  const saveBookmark = () => {
+    onBookmark(anime.uid, {
+      bookmarkEp:  epInput  !== '' ? Number(epInput)  : null,
+      bookmarkMin: minInput !== '' ? Number(minInput) : null,
+    })
+    setShowBookmark(false)
+  }
+
+  const clearBookmark = (e) => {
+    e.stopPropagation()
+    setEpInput(''); setMinInput('')
+    onBookmark(anime.uid, { bookmarkEp: null, bookmarkMin: null })
+  }
 
   return (
     <div
@@ -82,6 +102,19 @@ function AnimeCard({ anime, onRemove, onStatusChange, priority, isDragOverlay })
           <div className="poster-placeholder">⛩️</div>
         )}
         <div className="poster-gradient" />
+
+        {/* bookmark pill on poster */}
+        {hasBookmark && !showBookmark && (
+          <div className="bookmark-pill" onClick={() => setShowBookmark(true)} title="Edit bookmark">
+            <span className="bookmark-icon">🔖</span>
+            <span>
+              {anime.bookmarkEp != null ? `Ep ${anime.bookmarkEp}` : ''}
+              {anime.bookmarkEp != null && anime.bookmarkMin != null ? ' · ' : ''}
+              {anime.bookmarkMin != null ? `${anime.bookmarkMin}m` : ''}
+            </span>
+            <button className="bookmark-clear" onClick={clearBookmark} title="Clear">✕</button>
+          </div>
+        )}
       </div>
 
       {/* info */}
@@ -103,6 +136,49 @@ function AnimeCard({ anime, onRemove, onStatusChange, priority, isDragOverlay })
             <span className="score">⭐ {anime.score}</span>
           )}
         </div>
+
+        {/* ── Bookmark section ── */}
+        {showBookmark ? (
+          <div className="bookmark-editor">
+            <div className="bookmark-editor-title">📍 Where did you stop?</div>
+            <div className="bookmark-inputs">
+              <div className="bm-field">
+                <label>Episode</label>
+                <input
+                  type="number" min="1"
+                  placeholder="e.g. 7"
+                  value={epInput}
+                  onChange={e => setEpInput(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && saveBookmark()}
+                  autoFocus
+                />
+              </div>
+              <div className="bm-field">
+                <label>Minute</label>
+                <input
+                  type="number" min="0" max="59"
+                  placeholder="e.g. 14"
+                  value={minInput}
+                  onChange={e => setMinInput(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && saveBookmark()}
+                />
+              </div>
+            </div>
+            <div className="bm-actions">
+              <button className="bm-save" onClick={saveBookmark}>Save 🔖</button>
+              <button className="bm-cancel" onClick={() => setShowBookmark(false)}>Cancel</button>
+            </div>
+          </div>
+        ) : (
+          <button
+            className={`bookmark-trigger${hasBookmark ? ' has-bookmark' : ''}`}
+            onClick={() => { setEpInput(anime.bookmarkEp ?? ''); setMinInput(anime.bookmarkMin ?? ''); setShowBookmark(true) }}
+          >
+            {hasBookmark
+              ? `🔖 Ep ${anime.bookmarkEp ?? '?'} · ${anime.bookmarkMin ?? 0}min`
+              : '🔖 Set bookmark'}
+          </button>
+        )}
 
         {/* status picker */}
         <div className="status-row">
@@ -274,6 +350,7 @@ function SearchModal({ onAdd, onClose, watchlistIds }) {
 
 // ─── Main App ───────────────────────────────────────────────────────────────
 export default function App() {
+  const [tab, setTab] = useState('watchlist') // 'watchlist' | 'tierlist'
   const [watchlist, setWatchlist] = useState(load)
   const [showSearch, setShowSearch]   = useState(false)
   const [filterStatus, setFilterStatus] = useState('All')
@@ -312,6 +389,10 @@ export default function App() {
     setWatchlist(prev => prev.map(a => a.uid === uid ? { ...a, status } : a))
   }
 
+  const updateBookmark = (uid, { bookmarkEp, bookmarkMin }) => {
+    setWatchlist(prev => prev.map(a => a.uid === uid ? { ...a, bookmarkEp, bookmarkMin } : a))
+  }
+
   // filtered + sorted
   const displayed = watchlist
     .map((a, i) => ({ ...a, _priority: i }))
@@ -344,134 +425,153 @@ export default function App() {
           <span className="header-icon">⛩️</span>
           <div>
             <h1 className="header-title">ANIME WATCHLIST</h1>
-            <p className="header-sub">{watchlist.length} titles in your list</p>
+            <p className="header-sub">{watchlist.length} titles · your personal anime hub</p>
           </div>
         </div>
-        <button className="primary-btn" onClick={() => setShowSearch(true)}>
-          <span>+</span> Add Anime
-        </button>
+        {tab === 'watchlist' && (
+          <button className="primary-btn" onClick={() => setShowSearch(true)}>
+            <span>+</span> Add Anime
+          </button>
+        )}
       </header>
 
-      {/* ── Stats bar ── */}
-      {watchlist.length > 0 && (
-        <div className="stats-bar">
-          {STATUS_LIST.map(s => stats[s] > 0 && (
-            <div key={s} className="stat-pill" style={{ '--sc': STATUS_META[s].color }}>
-              <span className="stat-icon">{STATUS_META[s].icon}</span>
-              <span className="stat-label">{s}</span>
-              <span className="stat-count">{stats[s]}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      {/* ── Tab Nav ── */}
+      <nav className="tab-nav">
+        <button className={`tab-btn${tab === 'watchlist' ? ' tab-active' : ''}`} onClick={() => setTab('watchlist')}>
+          📋 Watchlist
+        </button>
+        <button className={`tab-btn${tab === 'tierlist' ? ' tab-active' : ''}`} onClick={() => setTab('tierlist')}>
+          🏆 Tier List
+        </button>
+      </nav>
 
-      {/* ── Controls ── */}
-      <div className="controls">
-        <div className="filter-input-wrap">
-          <span>🔍</span>
-          <input
-            className="filter-input"
-            placeholder="Filter your list…"
-            value={filterText}
-            onChange={e => setFilterText(e.target.value)}
-          />
+      {/* ── Tier List ── */}
+      {tab === 'tierlist' && <TierList />}
+
+      {/* ── Watchlist tab content ── */}
+      {tab === 'watchlist' && <>
+        {/* ── Stats bar ── */}
+        {watchlist.length > 0 && (
+          <div className="stats-bar">
+            {STATUS_LIST.map(s => stats[s] > 0 && (
+              <div key={s} className="stat-pill" style={{ '--sc': STATUS_META[s].color }}>
+                <span className="stat-icon">{STATUS_META[s].icon}</span>
+                <span className="stat-label">{s}</span>
+                <span className="stat-count">{stats[s]}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* ── Controls ── */}
+        <div className="controls">
+          <div className="filter-input-wrap">
+            <span>🔍</span>
+            <input
+              className="filter-input"
+              placeholder="Filter your list…"
+              value={filterText}
+              onChange={e => setFilterText(e.target.value)}
+            />
+          </div>
+
+          <div className="filter-btns">
+            {['All', ...STATUS_LIST].map(s => (
+              <button
+                key={s}
+                className={`filter-btn${filterStatus === s ? ' active' : ''}`}
+                style={filterStatus === s ? { '--sc': STATUS_META[s]?.color || '#7c3aed' } : {}}
+                onClick={() => setFilterStatus(s)}
+              >
+                {STATUS_META[s]?.icon} {s}
+              </button>
+            ))}
+          </div>
+
+          <div className="sort-row">
+            <span className="sort-label">Sort:</span>
+            {[['priority','⠿ Priority'],['score','⭐ Score'],['title','🔤 A–Z'],['year','📅 Year']].map(([val, label]) => (
+              <button
+                key={val}
+                className={`sort-btn${sortBy === val ? ' active' : ''}`}
+                onClick={() => setSortBy(val)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="filter-btns">
-          {['All', ...STATUS_LIST].map(s => (
-            <button
-              key={s}
-              className={`filter-btn${filterStatus === s ? ' active' : ''}`}
-              style={filterStatus === s ? { '--sc': STATUS_META[s]?.color || '#7c3aed' } : {}}
-              onClick={() => setFilterStatus(s)}
-            >
-              {STATUS_META[s]?.icon} {s}
+        {/* ── Drag hint ── */}
+        {watchlist.length > 0 && sortBy === 'priority' && (
+          <p className="drag-hint">⠿ Drag cards to set your watch priority — #1 = watch first</p>
+        )}
+
+        {/* ── Grid ── */}
+        {watchlist.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-icon">🎌</div>
+            <h2>Your watchlist is empty</h2>
+            <p>Search and add anime to get started</p>
+            <button className="primary-btn" onClick={() => setShowSearch(true)}>
+              + Search Anime
             </button>
-          ))}
-        </div>
-
-        <div className="sort-row">
-          <span className="sort-label">Sort:</span>
-          {[['priority','⠿ Priority'],['score','⭐ Score'],['title','🔤 A–Z'],['year','📅 Year']].map(([val, label]) => (
-            <button
-              key={val}
-              className={`sort-btn${sortBy === val ? ' active' : ''}`}
-              onClick={() => setSortBy(val)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* ── Drag hint ── */}
-      {watchlist.length > 0 && sortBy === 'priority' && (
-        <p className="drag-hint">⠿ Drag cards to set your watch priority — #1 = watch first</p>
-      )}
-
-      {/* ── Grid ── */}
-      {watchlist.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-icon">🎌</div>
-          <h2>Your watchlist is empty</h2>
-          <p>Search and add anime to get started</p>
-          <button className="primary-btn" onClick={() => setShowSearch(true)}>
-            + Search Anime
-          </button>
-        </div>
-      ) : displayed.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-icon">🔍</div>
-          <h2>No results</h2>
-          <p>Try a different filter or search term</p>
-        </div>
-      ) : (
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragStart={({ active }) => setActiveId(active.id)}
-          onDragEnd={handleDragEnd}
-        >
-          <SortableContext
-            items={displayed.map(a => a.uid)}
-            strategy={rectSortingStrategy}
-            disabled={sortBy !== 'priority'}
+          </div>
+        ) : displayed.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-icon">🔍</div>
+            <h2>No results</h2>
+            <p>Try a different filter or search term</p>
+          </div>
+        ) : (
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragStart={({ active }) => setActiveId(active.id)}
+            onDragEnd={handleDragEnd}
           >
-            <div className="anime-grid">
-              {displayed.map((anime, i) => (
+            <SortableContext
+              items={displayed.map(a => a.uid)}
+              strategy={rectSortingStrategy}
+              disabled={sortBy !== 'priority'}
+            >
+              <div className="anime-grid">
+                {displayed.map((anime, i) => (
+                  <AnimeCard
+                    key={anime.uid}
+                    anime={anime}
+                    priority={anime._priority + 1}
+                    onRemove={removeAnime}
+                    onStatusChange={updateStatus}
+                    onBookmark={updateBookmark}
+                  />
+                ))}
+              </div>
+            </SortableContext>
+
+            <DragOverlay>
+              {activeAnime && (
                 <AnimeCard
-                  key={anime.uid}
-                  anime={anime}
-                  priority={anime._priority + 1}
-                  onRemove={removeAnime}
-                  onStatusChange={updateStatus}
+                  anime={activeAnime}
+                  priority={watchlist.findIndex(a => a.uid === activeId) + 1}
+                  onRemove={() => {}}
+                  onStatusChange={() => {}}
+                  isDragOverlay
                 />
-              ))}
-            </div>
-          </SortableContext>
+              )}
+            </DragOverlay>
+          </DndContext>
+        )}
 
-          <DragOverlay>
-            {activeAnime && (
-              <AnimeCard
-                anime={activeAnime}
-                priority={watchlist.findIndex(a => a.uid === activeId) + 1}
-                onRemove={() => {}}
-                onStatusChange={() => {}}
-                isDragOverlay
-              />
-            )}
-          </DragOverlay>
-        </DndContext>
-      )}
-
-      {/* ── Search Modal ── */}
-      {showSearch && (
-        <SearchModal
-          onAdd={addAnime}
-          onClose={() => setShowSearch(false)}
-          watchlistIds={watchlistIds}
-        />
-      )}
+        {/* ── Search Modal ── */}
+        {showSearch && (
+          <SearchModal
+            onAdd={addAnime}
+            onClose={() => setShowSearch(false)}
+            watchlistIds={watchlistIds}
+          />
+        )}
+      </>}
     </div>
   )
 }
